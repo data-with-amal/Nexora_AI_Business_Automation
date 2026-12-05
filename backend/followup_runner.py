@@ -6,7 +6,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from email_notifier import (
+from .email_notifier import (
     send_followup_reminder,
     send_customer_followup
 )
