@@ -8,10 +8,10 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, EmailStr
 
-from .email_notifier import send_lead_notification
-from .ai_processor import analyze_enquiry
-from .lead_manager import save_lead
-from .followup_runner import run_followups
+from backend.email_notifier import send_lead_notification
+from backend.ai_processor import analyze_enquiry
+from backend.lead_manager import save_lead
+from backend.followup_runner import run_followups
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")

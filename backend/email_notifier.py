@@ -1,9 +1,8 @@
 
 import os
-import smtplib
-
 from pathlib import Path
-from email.message import EmailMessage
+
+import resend
 from dotenv import load_dotenv
 
 
@@ -11,141 +10,141 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
+# Resend configuration
+resend.api_key = os.getenv("RESEND_API_KEY")
+EMAIL_FROM = os.getenv("EMAIL_FROM", "onboarding@resend.dev")
+BUSINESS_EMAIL = os.getenv("BUSINESS_EMAIL")
+
 
 def send_email(to_email, subject, body):
+    """Send an email using the Resend API."""
 
-    sender_email = os.getenv("SMTP_EMAIL")
-    app_password = os.getenv("SMTP_APP_PASSWORD")
+    if not resend.api_key:
+        raise ValueError("RESEND_API_KEY is missing.")
 
-    if not sender_email or not app_password:
-        raise ValueError("Gmail SMTP configuration is incomplete.")
+    if not EMAIL_FROM:
+        raise ValueError("EMAIL_FROM is missing.")
 
-    email = EmailMessage()
-    email["Subject"] = subject
-    email["From"] = sender_email
-    email["To"] = to_email
-    email.set_content(body)
+    if not to_email:
+        raise ValueError("Recipient email address is missing.")
 
-    with smtplib.SMTP("smtp.gmail.com", 587) as server:
-        server.starttls()
-        server.login(sender_email, app_password)
-        server.send_message(email)
+    result = resend.Emails.send({
+        "from": EMAIL_FROM,
+        "to": [to_email],
+        "subject": subject,
+        "text": body
+    })
+
+    print("Email successfully accepted by Resend.")
 
     return {
         "success": True,
-        "message": "Email sent successfully!"
+        "message": "Email accepted by Resend."
     }
 
 
 def send_lead_notification(lead):
+    """Notify the business owner about a new customer lead."""
 
-    business_email = os.getenv("BUSINESS_EMAIL")
-
-    if not business_email:
+    if not BUSINESS_EMAIL:
         raise ValueError("BUSINESS_EMAIL is missing.")
 
     subject = (
-        f"New {lead['lead_temperature']} Lead - "
-        f"{lead['customer_name']}"
+        f"New {lead.get('lead_temperature', 'Warm')} Lead - "
+        f"{lead.get('customer_name', 'Customer')}"
     )
 
     body = f"""
-Hello Nexora AI Business Owner,
+Hello,
 
-A new customer enquiry has been received!
+A new customer enquiry has been received by Nexora AI Business Automation.
 
-CUSTOMER DETAILS
--------------------------
-Name: {lead['customer_name']}
-Email: {lead['email']}
-Business: {lead['business_type']}
+Customer Details
+----------------
+Name: {lead.get('customer_name', '')}
+Email: {lead.get('email', '')}
+Business Type: {lead.get('business_type', '')}
 
-CUSTOMER ENQUIRY
--------------------------
-{lead['enquiry']}
+Enquiry:
+{lead.get('enquiry', '')}
 
-AI ANALYSIS
--------------------------
-Intent: {lead['intent']}
-Lead Temperature: {lead['lead_temperature']}
-Summary: {lead['summary']}
+AI Analysis
+-----------
+Intent: {lead.get('intent', '')}
+Lead Temperature: {lead.get('lead_temperature', '')}
+Summary: {lead.get('summary', '')}
 
-RECOMMENDED REPLY
--------------------------
-{lead['recommended_reply']}
+Recommended Reply:
+{lead.get('recommended_reply', '')}
 
-FOLLOW-UP DETAILS
--------------------------
-Follow-up Date: {lead['follow_up_date']}
-Lead Status: {lead['status']}
+Follow-up Date: {lead.get('follow_up_date', '')}
 
-Lead ID: {lead['lead_id']}
+Please review this lead and take the necessary action.
 
 Regards,
-Nexora AI Automation System
+Nexora AI Business Automation
 """
 
-    return send_email(business_email, subject, body)
+    return send_email(BUSINESS_EMAIL, subject, body)
 
 
 def send_followup_reminder(lead):
+    """Send a follow-up reminder to the business owner."""
 
-    business_email = os.getenv("BUSINESS_EMAIL")
-
-    if not business_email:
+    if not BUSINESS_EMAIL:
         raise ValueError("BUSINESS_EMAIL is missing.")
 
-    subject = f"Follow-up Reminder: {lead['customer_name']}"
+    subject = (
+        f"Follow-up Reminder: "
+        f"{lead.get('customer_name', 'Customer')}"
+    )
 
     body = f"""
-Hello Nexora AI Business Owner,
+Hello,
 
-This is a reminder to follow up with a potential customer.
+This is a reminder to follow up with a customer.
 
-Customer Name: {lead['customer_name']}
-Customer Email: {lead['email']}
-Business Type: {lead['business_type']}
+Customer Name: {lead.get('customer_name', '')}
+Customer Email: {lead.get('email', '')}
+Business Type: {lead.get('business_type', '')}
 
-Enquiry:
-{lead['enquiry']}
+Enquiry Summary:
+{lead.get('summary', '')}
 
-AI Lead Temperature: {lead['lead_temperature']}
+Follow-up Date: {lead.get('follow_up_date', '')}
+Lead Status: {lead.get('status', 'New')}
 
-AI Summary:
-{lead['summary']}
-
-Recommended Reply:
-{lead['recommended_reply']}
-
-Please contact this customer.
+Please contact the customer and update the lead status.
 
 Regards,
-Nexora AI Automation
+Nexora AI Business Automation
 """
 
-    return send_email(business_email, subject, body)
+    return send_email(BUSINESS_EMAIL, subject, body)
 
 
 def send_customer_followup(lead):
+    """Send a follow-up email to the customer."""
+
+    customer_email = lead.get("email")
 
     subject = "Following up on your enquiry"
 
     body = f"""
-Hello {lead['customer_name']},
+Hello {lead.get('customer_name', 'there')},
 
 Thank you for contacting us.
 
-We are following up on your recent enquiry about:
+We are following up on your recent enquiry regarding:
 
-{lead['enquiry']}
+{lead.get('enquiry', '')}
 
-We would be happy to discuss your requirements
-and help you with the next steps.
+We would be happy to assist you.
 
-Please reply to this email if you are still interested.
+Please let us know if you have any questions or need further information.
 
 Best regards,
-Nexora AI Team
+Nexora AI Business Automation
 """
 
-    return send_email(lead['email'], subject, body)
+    return send_email(customer_email, subject, body)
