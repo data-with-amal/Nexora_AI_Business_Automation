@@ -94,21 +94,6 @@ def analyze_customer_enquiry(enquiry: CustomerEnquiry):
     "crm_lead": lead,
     "email_notification": email_result
 }
-
-@app.post("/run-followups")
-def run_followups_api(
-    x_api_key: str = Header(...)
-):
-
-    expected_key = os.getenv("FOLLOWUP_API_KEY")
-
-    if not expected_key or not secrets.compare_digest(
-        x_api_key, expected_key
-    ):
-        raise HTTPException(
-            status_code=401,
-            detail="Unauthorized"
-        )
     
 @app.get("/verify-api-key")
 def verify_api_key(
@@ -128,9 +113,27 @@ def verify_api_key(
         "success": True,
         "message": "API authentication successful!"
     }
-    run_followups()
+
+
+@app.post("/run-followups")
+def trigger_followups(
+    x_api_key: str = Header(...)
+):
+    expected_key = os.getenv("FOLLOWUP_API_KEY")
+
+    if not expected_key or not secrets.compare_digest(
+        x_api_key, expected_key
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized"
+        )
+
+    # Execute dry-run and capture the report
+    result = run_followups(dry_run=True)
 
     return {
         "success": True,
-        "message": "Follow-up automation executed."
+        "message": "Follow-up dry-run executed successfully.",
+        "report": result
     }

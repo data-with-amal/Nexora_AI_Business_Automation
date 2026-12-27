@@ -1,158 +1,161 @@
 
-import csv
-import os
-import tempfile
-
 from datetime import date
-from pathlib import Path
 
+from backend.supabase_client import supabase
 from backend.email_notifier import (
     send_followup_reminder,
     send_customer_followup
 )
 
 
-# Project paths
-BASE_DIR = Path(__file__).resolve().parent.parent
-LEADS_FILE = BASE_DIR / "data" / "leads.csv"
+def run_followups(dry_run=True):
 
+    today = date.today().isoformat()
 
-def run_followups():
+    print(f"Checking follow-ups due on or before {today}")
 
-    if not LEADS_FILE.exists():
-        print("No leads.csv file found.")
-        return
+    # Execution report
+    report = {
+        "success": True,
+        "dry_run": dry_run,
+        "date": today,
+        "total_due_leads": 0,
+        "eligible_leads": 0,
+        "owner_reminders_would_send": 0,
+        "customer_followups_would_send": 0,
+        "owner_reminders_sent": 0,
+        "customer_followups_sent": 0,
+        "failed_emails": 0,
+        "skipped_closed": 0,
+        "skipped_customer_followups": 0,
+        "message": ""
+    }
 
-    with open(LEADS_FILE, "r", newline="", encoding="utf-8") as file:
-        reader = csv.DictReader(file)
-        fieldnames = list(reader.fieldnames or [])
-        leads = list(reader)
+    # Fetch due leads from Supabase
+    response = (
+        supabase.table("leads")
+        .select("*")
+        .lte("follow_up_date", today)
+        .execute()
+    )
 
-    if not fieldnames:
-        print("The CSV file has no headers.")
-        return
+    leads = response.data or []
 
-    # Support older CSV files
-    for field in [
-        "owner_reminder_sent",
-        "customer_followup_sent",
-        "customer_replied",
-        "customer_opted_out"
-    ]:
-        if field not in fieldnames:
-            fieldnames.append(field)
+    report["total_due_leads"] = len(leads)
 
-    today = date.today()
-    updated = False
+    if not leads:
+        report["message"] = "No leads are due for follow-up."
+        print(report["message"])
+        return report
+
+    print(f"Found {len(leads)} due lead(s).")
 
     for lead in leads:
 
-        lead.setdefault("owner_reminder_sent", "No")
-        lead.setdefault("customer_followup_sent", "No")
-        lead.setdefault("customer_replied", "No")
-        lead.setdefault("customer_opted_out", "No")
+        lead_id = lead.get("lead_id")
+        customer_name = lead.get("customer_name", "Unknown")
 
-        followup_date = lead.get("follow_up_date", "").strip()
+        status = (lead.get("status") or "").lower()
 
-        if not followup_date:
+        if status in ["completed", "converted", "closed"]:
+            print(f"Skipping closed lead: {customer_name}")
+            report["skipped_closed"] += 1
             continue
 
-        try:
-            due_date = date.fromisoformat(followup_date)
-        except ValueError:
-            print(
-                f"Invalid follow-up date for "
-                f"{lead.get('customer_name', 'unknown')}"
-            )
+        report["eligible_leads"] += 1
+
+        owner_sent = (
+            lead.get("owner_reminder_sent") or "No"
+        ).lower()
+
+        customer_sent = (
+            lead.get("customer_followup_sent") or "No"
+        ).lower()
+
+        customer_replied = (
+            lead.get("customer_replied") or "No"
+        ).lower()
+
+        customer_opted_out = (
+            lead.get("customer_opted_out") or "No"
+        ).lower()
+
+        # DRY RUN: No emails are sent
+        if dry_run:
+
+            print(f"\n[DRY RUN] {customer_name}")
+
+            if owner_sent != "yes":
+                print("Would send business-owner reminder.")
+                report["owner_reminders_would_send"] += 1
+
+            if (
+                customer_sent != "yes"
+                and customer_replied != "yes"
+                and customer_opted_out != "yes"
+            ):
+                print("Would send customer follow-up.")
+                report["customer_followups_would_send"] += 1
+
+            else:
+                report["skipped_customer_followups"] += 1
+
             continue
 
-        if due_date > today:
-            continue
-
-        if lead.get("status", "").lower() in [
-            "completed", "converted", "closed"
-        ]:
-            print(
-                f"Skipping closed lead: "
-                f"{lead.get('customer_name', 'unknown')}"
-            )
-            continue
-
-        # Send owner reminder
-        if lead["owner_reminder_sent"].lower() != "yes":
+        # Send business-owner reminder
+        if owner_sent != "yes":
 
             try:
                 send_followup_reminder(lead)
-                lead["owner_reminder_sent"] = "Yes"
-                updated = True
-                print(
-                    f"Owner reminder sent: "
-                    f"{lead['customer_name']}"
-                )
+
+                supabase.table("leads").update({
+                    "owner_reminder_sent": "Yes"
+                }).eq("lead_id", lead_id).execute()
+
+                report["owner_reminders_sent"] += 1
+                print(f"Owner reminder sent: {customer_name}")
 
             except Exception as error:
-                print(f"Owner reminder failed: {error}")
-
-        # Check customer reply and opt-out status
-        customer_replied = lead["customer_replied"].lower()
-        customer_opted_out = lead["customer_opted_out"].lower()
+                report["failed_emails"] += 1
+                print(
+                    f"Owner reminder failed for "
+                    f"{customer_name}: {error}"
+                )
 
         # Send customer follow-up only when permitted
         if (
-            lead["customer_followup_sent"].lower() != "yes"
+            customer_sent != "yes"
             and customer_replied != "yes"
             and customer_opted_out != "yes"
         ):
 
             try:
                 send_customer_followup(lead)
-                lead["customer_followup_sent"] = "Yes"
-                updated = True
-                print(
-                    f"Customer follow-up sent: "
-                    f"{lead['customer_name']}"
-                )
+
+                supabase.table("leads").update({
+                    "customer_followup_sent": "Yes"
+                }).eq("lead_id", lead_id).execute()
+
+                report["customer_followups_sent"] += 1
+                print(f"Customer follow-up sent: {customer_name}")
 
             except Exception as error:
-                print(f"Customer follow-up failed: {error}")
-
-    # Save updated tracking information
-    if updated:
-
-        temp_path = None
-
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                newline="",
-                encoding="utf-8",
-                delete=False,
-                dir=LEADS_FILE.parent,
-                suffix=".tmp"
-            ) as temp_file:
-
-                temp_path = Path(temp_file.name)
-
-                writer = csv.DictWriter(
-                    temp_file,
-                    fieldnames=fieldnames,
-                    extrasaction="ignore"
+                report["failed_emails"] += 1
+                print(
+                    f"Customer follow-up failed for "
+                    f"{customer_name}: {error}"
                 )
 
-                writer.writeheader()
-                writer.writerows(leads)
+        else:
+            report["skipped_customer_followups"] += 1
 
-            os.replace(temp_path, LEADS_FILE)
+    report["message"] = "Follow-up processing completed."
 
-            print("Lead tracking updated successfully.")
+    print("\nFollow-up processing completed.")
 
-        finally:
-            if temp_path and temp_path.exists():
-                temp_path.unlink()
-
-    else:
-        print("No follow-up emails were sent.")
+    return report
 
 
 if __name__ == "__main__":
-    run_followups()
+    result = run_followups(dry_run=True)
+    print(result)
